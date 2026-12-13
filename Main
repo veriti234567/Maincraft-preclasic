@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Blocky Classic — мини-песочница</title>
+<style>
+  :root{color-scheme:dark}
+  *{box-sizing:border-box}
+  body{margin:0;background:#111820;color:#fff;font-family:system-ui,Arial,sans-serif;overflow:hidden}
+  #game{display:block;width:100vw;height:100vh;image-rendering:pixelated;cursor:crosshair}
+  .hud{position:fixed;inset:12px 12px auto;display:flex;justify-content:space-between;gap:10px;pointer-events:none;text-shadow:2px 2px #17202a}
+  .panel{background:#101820c9;border:2px solid #71808b;border-radius:8px;padding:8px 11px;font-size:13px;line-height:1.45;box-shadow:0 3px 0 #0005}
+  .title{font-weight:900;letter-spacing:1px;color:#d9f3c1;font-size:16px}
+  #inventory{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:#101820df;border:3px solid #8a969d;border-radius:8px;padding:7px 14px;min-width:190px;text-align:center;font-weight:700;box-shadow:0 4px 0 #0006}
+  #toast{position:fixed;left:50%;top:23%;transform:translateX(-50%);background:#101820df;border:2px solid #d7e4c8;border-radius:8px;padding:8px 14px;opacity:0;transition:opacity .2s;pointer-events:none;font-weight:700}
+  #help{position:fixed;left:12px;bottom:14px;max-width:min(440px,calc(100vw - 24px));}
+  #touch{position:fixed;right:14px;bottom:86px;display:none;gap:8px}
+  #touch button{width:54px;height:54px;border:2px solid #aeb9be;border-radius:10px;background:#1a2934d9;color:white;font-size:20px;font-weight:900;touch-action:none}
+  #touch .stack{display:grid;grid-template-columns:repeat(3,54px);gap:5px}
+  #touch button:active{background:#657c54}
+  @media(pointer:coarse){#touch{display:flex}}
+  .small{opacity:.82;font-size:12px}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud">
+ <div class="panel"><div class="title">BLOCKY CLASSIC</div><div id="worldname">Мир: Равнина</div><div class="small">День 1 · Мини-песочница</div></div>
+ <div class="panel" style="text-align:right">WASD / стрелки — ходить<br>Клик или пробел — рубить дерево<br>E — войти/выйти из портала</div>
+</div>
+<div id="toast"></div>
+<div id="inventory">🪵 Дерево: <span id="wood">0</span></div>
+<div id="help" class="panel small">Исследуй мир, подходи к деревьям и руби их. Найди фиолетовый портал — в этой версии он ведёт в Незер!</div>
+<div id="touch">
+ <div class="stack">
+  <span></span><button data-key="ArrowUp">▲</button><span></span>
+  <button data-key="ArrowLeft">◀</button><button data-key="ArrowDown">▼</button><button data-key="ArrowRight">▶</button>
+ </div>
+ <div style="display:flex;flex-direction:column;gap:7px">
+  <button id="breakBtn">⛏</button><button id="enterBtn">E</button>
+ </div>
+</div>
+<script>
+(()=>{
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const woodEl=document.getElementById('wood'),toastEl=document.getElementById('toast'),worldEl=document.getElementById('worldname');
+let W=innerWidth,H=innerHeight,dpr=Math.min(devicePixelRatio||1,2);
+function resize(){W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;canvas.style.width=W+'px';canvas.style.height=H+'px';ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+const TW=42,TH=22,BH=22,MAP=25;
+let world='over',wood=0,keys={},trees=[],ground=[],portal={x:19,y:18},player={x:12,y:12},toastTimer=0;
+function makeWorld(type){
+ world=type;trees=[];ground=[];
+ for(let y=0;y<MAP;y++)for(let x=0;x<MAP;x++){
+  let edge=x===0||y===0||x===MAP-1||y===MAP-1;
+  ground.push({x,y,type:type==='over'?(edge?'water':((x+y)%7===0?'dirt':'grass')):(edge?'lava':((x*y)%9===0?'soul':'netherrack'))});
+ }
+ let spots=type==='over'?[[5,5],[8,7],[17,5],[20,10],[5,17],[10,20],[17,16],[22,21],[13,4],[3,12],[20,20],[8,14],[14,22],[22,5]]:[[4,5],[8,8],[18,6],[20,15],[6,19],[14,20],[22,10]];
+ for(const [x,y] of spots)trees.push({x,y,h:2+(Math.random()*2|0),alive:true});
+ if(type==='nether'){portal={x:3,y:3};player={x:12,y:12};}
+ else {portal={x:19,y:18};player={x:12,y:12};}
+ worldEl.textContent='Мир: '+(type==='over'?'Равнина':'Незер');
+}
+makeWorld('over');
+function say(s){toastEl.textContent=s;toastEl.style.opacity=1;toastTimer=2}
+function iso(x,y,z=0){return {x:(x-y)*TW/2+W/2-player.x*0, y:(x+y)*TH/2+H*.40-z*BH}}
+function project(x,y,z=0){let a=iso(x,y,z);let p=iso(player.x,player.y,0);return {x:a.x-p.x+W/2,y:a.y-p.y+H*.54}}
+function poly(points,fill,stroke){ctx.beginPath();ctx.moveTo(points[0][0],points[0][1]);for(let i=1;i<points.length;i++)ctx.lineTo(points[i][0],points[i][1]);ctx.closePath();ctx.fillStyle=fill;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.stroke()}}
+function cube(x,y,z,color,top,left,right){
+ let p=project(x,y,z),a=TW/2,b=TH/2;
+ poly([[p.x,p.y],[p.x+a,p.y+b],[p.x,p.y+TH],[p.x-a,p.y+b]],top||color,'#18251d55');
+ poly([[p.x-a,p.y+b],[p.x,p.y+TH],[p.x,p.y+TH+BH],[p.x-a,p.y+b+BH]],left||'#47713d');
+ poly([[p.x,p.y+TH],[p.x+a,p.y+b],[p.x+a,p.y+b+BH],[p.x,p.y+TH+BH]],right||'#315d35');
+}
+function drawGround(){
+ for(const t of ground){
+  let p=project(t.x,t.y),a=TW/2,b=TH/2;
+  let col=t.type==='grass'?'#6caa45':t.type==='dirt'?'#92704b':t.type==='water'?'#387fa0':t.type==='lava'?'#c64a25':t.type==='soul'?'#54736a':'#873d32';
+  poly([[p.x,p.y],[p.x+a,p.y+b],[p.x,p.y+TH],[p.x-a,p.y+b]],col,'#17241b33');
+ }
+}
+function drawTree(t){
+ if(!t.alive)return;
+ for(let z=0;z<t.h;z++)cube(t.x,t.y,z,'#80512d','#a87542','#704323','#5b3824');
+ // chunky leaf canopy
+ for(let z=t.h;z<t.h+2;z++){
+  for(let dx=-1;dx<=1;dx++)for(let dy=-1;dy<=1;dy++){
+   if(Math.abs(dx)+Math.abs(dy)<3)cube(t.x+dx*.72,t.y+dy*.72,z,'#347d35','#58a943','#286b32','#20552b');
+  }
+ }
+}
+function drawPortal(){
+ let p=project(portal.x,portal.y);
+ ctx.save();ctx.translate(p.x,p.y-4);
+ ctx.fillStyle='#25202f';ctx.fillRect(-18,-45,36,55);
+ ctx.strokeStyle='#7c39cf';ctx.lineWidth=7;ctx.strokeRect(-15,-42,30,50);
+ let g=ctx.createRadialGradient(0,-18,2,0,-18,28);g.addColorStop(0,'#e6aaff');g.addColorStop(.5,'#873ce0');g.addColorStop(1,'#29143e');
+ ctx.fillStyle=g;ctx.fillRect(-10,-37,20,40);ctx.restore();
+}
+function drawPlayer(){
+ let p=project(player.x,player.y);
+ // shadow
+ ctx.fillStyle='#0005';ctx.beginPath();ctx.ellipse(p.x,p.y+8,15,7,0,0,Math.PI*2);ctx.fill();
+ // blocky little classic avatar
+ ctx.fillStyle='#355fa0';ctx.fillRect(p.x-10,p.y-24,20,25);
+ ctx.fillStyle='#d5a477';ctx.fillRect(p.x-9,p.y-39,18,16);
+ ctx.fillStyle='#6b442d';ctx.fillRect(p.x-10,p.y-41,20,6);
+ ctx.fillStyle='#27394b';ctx.fillRect(p.x-10,p.y-1,8,11);ctx.fillRect(p.x+2,p.y-1,8,11);
+ ctx.fillStyle='#d5a477';ctx.fillRect(p.x-15,p.y-22,5,17);ctx.fillRect(p.x+10,p.y-22,5,17);
+}
+function render(){
+ ctx.clearRect(0,0,W,H);
+ let sky=ctx.createLinearGradient(0,0,0,H);sky.addColorStop(0,world==='over'?'#83c8ed':'#321d3d');sky.addColorStop(1,world==='over'?'#d4e6b0':'#6b3027');ctx.fillStyle=sky;ctx.fillRect(0,0,W,H);
+ // sort world objects by diagonal depth
+ drawGround();
+ let objects=[];
+ trees.forEach(t=>{if(t.alive)objects.push({d:t.x+t.y,fn:()=>drawTree(t)})});
+ objects.push({d:portal.x+portal.y,fn:drawPortal});
+ objects.push({d:player.x+player.y+.01,fn:drawPlayer});
+ objects.sort((a,b)=>a.d-b.d);objects.forEach(o=>o.fn());
+ // subtle vignette
+ let vg=ctx.createRadialGradient(W/2,H/2,Math.min(W,H)*.25,W/2,H/2,Math.max(W,H)*.7);vg.addColorStop(0,'#0000');vg.addColorStop(1,'#07101b55');ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
+}
+function nearTree(){return trees.filter(t=>t.alive).map(t=>({t,d:Math.hypot(t.x-player.x,t.y-player.y)})).filter(o=>o.d<2.6).sort((a,b)=>a.d-b.d)[0]}
+function chop(){
+ let o=nearTree();if(!o){say('Подойди ближе к дереву!');return}
+ o.t.alive=false;wood+=o.t.h;woodEl.textContent=wood;say('Тук! Получено дерева: '+o.t.h+' 🪵');
+}
+function interact(){
+ if(Math.hypot(player.x-portal.x,player.y-portal.y)<2.5){
+  makeWorld(world==='over'?'nether':'over');say(world==='nether'?'Добро пожаловать в Незер!':'Ты вернулся в обычный мир!');
+ }else say('Найди фиолетовый портал и подойди к нему.');
+}
+function move(dx,dy){
+ let nx=Math.max(1,Math.min(MAP-2,player.x+dx)),ny=Math.max(1,Math.min(MAP-2,player.y+dy));
+ player.x=nx;player.y=ny;
+}
+addEventListener('keydown',e=>{
+ if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();
+ keys[e.key.toLowerCase()]=true;
+ if(e.code==='Space'&&!e.repeat)chop();
+ if(e.key.toLowerCase()==='e'&&!e.repeat)interact();
+});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+let last=0,moveAccum=0;
+function loop(ts){
+ let dt=Math.min((ts-last)/1000,.05);last=ts;moveAccum+=dt;
+ if(moveAccum>.13){
+  let dx=0,dy=0;
+  if(keys.w||keys.arrowup)dy=-1;
+  if(keys.s||keys.arrowdown)dy=1;
+  if(keys.a||keys.arrowleft)dx=-1;
+  if(keys.d||keys.arrowright)dx=1;
+  if(dx||dy){move(dx*.45,dy*.45);moveAccum=0}
+ }
+ if(toastTimer>0){toastTimer-=dt;if(toastTimer<=0)toastEl.style.opacity=0}
+ render();requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+canvas.addEventListener('click',chop);
+document.querySelectorAll('#touch button[data-key]').forEach(b=>{
+ const k=b.dataset.key.toLowerCase();
+ b.addEventListener('pointerdown',e=>{e.preventDefault();keys[k]=true});
+ ['pointerup','pointercancel','pointerleave'].forEach(ev=>b.addEventListener(ev,()=>keys[k]=false));
+});
+document.getElementById('breakBtn').addEventListener('click',chop);
+document.getElementById('enterBtn').addEventListener('click',interact);
+})();
+</script>
+</body>
+</html>
